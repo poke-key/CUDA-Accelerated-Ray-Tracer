@@ -1,9 +1,10 @@
 // ray_tracer.cu
 // Week 6 skeleton: OBJ loading + basic CUDA + SDL framework
 
-#include <cuda_runtime.h>
-#include <SDL2/SDL.h>
+#define TINYOBJLOADER_IMPLEMENTATION
 #include "tiny_obj_loader.h"
+#include <cuda_runtime.h>
+#include <SDL.h>
 #include <vector>
 #include <iostream>
 
