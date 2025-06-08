@@ -10,4 +10,3 @@ make install
 cd ..
 
 export PATH=/opt/nvidia/hpc_sdk/…/bin/:$PATH
-export DISPLAY=localhost:10.0
