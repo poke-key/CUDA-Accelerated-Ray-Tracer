@@ -1,7 +1,10 @@
 # SDL
+git submodule init
 git submodule update --recursive --remote
 
 if [ ! -f SDL/local/bin/sdl2-config ]; then
+    rm -rf SDL
+    git submodule update --recursive --remote
     cd SDL
     ./autogen.sh
     ./configure --prefix=$(pwd)/local
