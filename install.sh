@@ -8,6 +8,7 @@ if [ ! -f SDL/local/bin/sdl2-config ]; then
     make -j$(nproc)
     make install
     cd ..
+    echo "SDL built successfully!"
 else
     echo "SDL already built; skipping SDL build steps."
 fi
