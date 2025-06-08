@@ -17,6 +17,7 @@ export PATH=/opt/nvidia/hpc_sdk/…/bin/:$PATH
 #
 # there are likely multiple of these, you need to guess and check
 
+
 # MAKE SURE :<num> in export line matches :<num> after bender.engr.ucr.edu
 # UNCOMMENT BEFORE RUNNING
 
@@ -24,4 +25,8 @@ export DISPLAY=localhost:12
 
 # test with "xeyes"
 
-
+# if there are so many, you can reset them by doing 
+# 
+# rm -f ~/.Xauthority
+#
+# then restarting the server and attempting this again
