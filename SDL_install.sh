@@ -1,4 +1,4 @@
-git submodule update --init --recursive --remote
+git submodule update --recursive --remote
 
 cd SDL
 ./autogen.sh
