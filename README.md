@@ -15,3 +15,8 @@ source run.sh
 ```
 
 SOURCE IS REQUIRED
+
+## Dependencies
+
+- You need some type of X11 server for port forwarding, like from [VcXsrv](https://github.com/marchaesen/vcxsrv/releases/tag/21.1.16.1)
+- You need to set a GLOBAL DISPLAY Environment Variable in Windows to localhost:\<number\> here.
