@@ -331,6 +331,18 @@ void draw_wireframe(std::vector<uint32_t> &pixels, int width, int height)
 
 int main(int argc, char *argv[])
 {
+    std::string filename = "";
+
+    if (argc > 1)
+    {
+        filename = std::string(argv[1]);
+    }
+    else
+    {
+        filename = "scene.obj";
+    }
+    
+
     const int image_width = 800;
     const int image_height = 600;
 
@@ -355,7 +367,7 @@ int main(int argc, char *argv[])
 
     try
     {
-        load_obj("scene.obj");
+        load_obj(filename);
     }
     catch (const std::exception &e)
     {
