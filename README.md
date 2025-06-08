@@ -7,8 +7,11 @@ insert description here
 ## Installation Instructions
 
 ```bash
-source install.sh # install
-source run.sh # compile + run (all-in-one!)
+# install
+source install.sh
+
+# compile + run (all-in-one!)
+source run.sh
 ```
 
 SOURCE IS REQUIRED
