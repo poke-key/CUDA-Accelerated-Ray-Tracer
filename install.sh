@@ -1,3 +1,4 @@
+# SDL
 git submodule update --recursive --remote
 
 cd SDL
@@ -6,4 +7,7 @@ cd SDL
 make -j$(nproc)
 make install
 
-cd .. 
+cd ..
+
+export PATH=/opt/nvidia/hpc_sdk/…/bin/:$PATH
+
