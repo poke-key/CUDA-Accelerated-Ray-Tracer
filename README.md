@@ -13,6 +13,21 @@ insert description here
 
 ### Instructions
 
+#### VcXsrv / X11 Setup
+
+1. Set the `DISPLAY` Environment Variable in Windows to `localhost:<number>`. Search "Environment Variables" on Windows Search, then go from there.
+2. Download and setup VcXsrv. When launching it, make sure the port number matches the `DISPLAY` Environment Variable. Also, **DISABLE ACCESS CONTROL**.
+3. Edit the SSH config to allow
+
+  ```bash
+  ForwardX11 yes
+  ForwardX11Trusted yes
+  ```
+
+  for the server.
+
+#### Bender Server
+
 0. Connect to the ENGR Bender server (or any server with cuda-supported GPUs).
 
 1. Open your terminal and run:
