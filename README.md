@@ -53,7 +53,7 @@ insert description here
    rm -f ~/.Xauthority
    ```
 
-   Then restart your X server and try again.
+   Then disconnect from the server and reconnect again. Follow the instructions from the top again.
 
 8. Run the installation and compilation scripts
 
