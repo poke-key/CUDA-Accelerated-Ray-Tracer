@@ -1,4 +1,4 @@
-// GPU RENDERER
+// GPU RAY TRACER
 
 #include <iostream>
 #include <vector>
@@ -31,6 +31,14 @@ __constant__ float c_rotation_matrix[16];
 __constant__ float c_view_matrix[16];
 __constant__ float c_proj_matrix[16];
 
+// Ray tracing constants
+__constant__ float c_camera_pos[3];
+__constant__ float c_camera_forward[3];
+__constant__ float c_camera_right[3];
+__constant__ float c_camera_up[3];
+__constant__ float c_camera_fov;
+__constant__ float c_camera_aspect;
+
 struct vec3
 {
     float x, y, z;
@@ -40,6 +48,10 @@ struct vec3
     __host__ __device__ vec3 operator+(const vec3 &other) const { return vec3(x + other.x, y + other.y, z + other.z); }
     __host__ __device__ vec3 operator-(const vec3 &other) const { return vec3(x - other.x, y - other.y, z - other.z); }
     __host__ __device__ vec3 operator*(float t) const { return vec3(x * t, y * t, z * t); }
+    __host__ __device__ float dot(const vec3 &other) const { return x * other.x + y * other.y + z * other.z; }
+    __host__ __device__ vec3 cross(const vec3 &other) const { 
+        return vec3(y * other.z - z * other.y, z * other.x - x * other.z, x * other.y - y * other.x); 
+    }
     __host__ __device__ float length() const { return sqrtf(x * x + y * y + z * z); }
     __host__ __device__ vec3 normalize() const
     {
@@ -48,14 +60,41 @@ struct vec3
     }
 };
 
+struct Ray
+{
+    vec3 origin;
+    vec3 direction;
+    
+    __host__ __device__ Ray() {}
+    __host__ __device__ Ray(const vec3& o, const vec3& d) : origin(o), direction(d) {}
+    __host__ __device__ vec3 at(float t) const { return origin + direction * t; }
+};
+
+struct HitInfo
+{
+    bool hit;
+    float t;
+    vec3 point;
+    vec3 normal;
+    int triangle_id;
+    
+    __host__ __device__ HitInfo() : hit(false), t(FLT_MAX), triangle_id(-1) {}
+};
+
 struct Triangle
 {
     vec3 v[3];
+    vec3 normal;
+    
     __host__ __device__ Triangle(const vec3 &a = vec3(), const vec3 &b = vec3(), const vec3 &c = vec3())
     {
         v[0] = a;
         v[1] = b;
         v[2] = c;
+        // Calculate normal
+        vec3 edge1 = b - a;
+        vec3 edge2 = c - a;
+        normal = edge1.cross(edge2).normalize();
     }
 };
 
@@ -86,7 +125,12 @@ float rotation_y = 0.0f;
 // Persistent device memory pointers
 vec3 *d_in_vertices = nullptr;
 vec3 *d_out_vertices = nullptr;
+Triangle *d_triangles = nullptr;
+uint32_t *d_pixels = nullptr;
 size_t current_allocated = 0;
+
+// Rendering mode
+bool ray_tracing_mode = false;
 
 // Matrix operations
 __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
@@ -104,6 +148,117 @@ __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
     }
 
     return vec3(x, y, z);
+}
+
+// Ray-triangle intersection using Möller-Trumbore algorithm
+__device__ bool ray_triangle_intersect(const Ray& ray, const Triangle& tri, float& t, vec3& hit_point, vec3& normal)
+{
+    const float EPSILON = 0.0000001f;
+    
+    vec3 edge1 = tri.v[1] - tri.v[0];
+    vec3 edge2 = tri.v[2] - tri.v[0];
+    vec3 h = ray.direction.cross(edge2);
+    float a = edge1.dot(h);
+    
+    if (a > -EPSILON && a < EPSILON)
+        return false; // Ray is parallel to triangle
+    
+    float f = 1.0f / a;
+    vec3 s = ray.origin - tri.v[0];
+    float u = f * s.dot(h);
+    
+    if (u < 0.0f || u > 1.0f)
+        return false;
+    
+    vec3 q = s.cross(edge1);
+    float v = f * ray.direction.dot(q);
+    
+    if (v < 0.0f || u + v > 1.0f)
+        return false;
+    
+    t = f * edge2.dot(q);
+    
+    if (t > EPSILON) // Ray intersection
+    {
+        hit_point = ray.at(t);
+        normal = tri.normal;
+        return true;
+    }
+    
+    return false; // Line intersection but not ray intersection
+}
+
+// CUDA kernel for ray generation and tracing
+__global__ void ray_trace_kernel(uint32_t* pixels, int width, int height, 
+                                const Triangle* triangles, int num_triangles)
+{
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    
+    if (x >= width || y >= height) return;
+    
+    // Generate primary ray
+    float u = (2.0f * (x + 0.5f) / width - 1.0f) * c_camera_aspect;
+    float v = 1.0f - 2.0f * (y + 0.5f) / height;
+    
+    float fov_scale = tanf(c_camera_fov * 0.5f * M_PI / 180.0f);
+    u *= fov_scale;
+    v *= fov_scale;
+    
+    vec3 camera_pos(c_camera_pos[0], c_camera_pos[1], c_camera_pos[2]);
+    vec3 camera_forward(c_camera_forward[0], c_camera_forward[1], c_camera_forward[2]);
+    vec3 camera_right(c_camera_right[0], c_camera_right[1], c_camera_right[2]);
+    vec3 camera_up(c_camera_up[0], c_camera_up[1], c_camera_up[2]);
+    
+    vec3 ray_dir = (camera_forward + camera_right * u + camera_up * v).normalize();
+    Ray ray(camera_pos, ray_dir);
+    
+    // Test intersections with all triangles
+    HitInfo closest_hit;
+    for (int i = 0; i < num_triangles; i++)
+    {
+        float t;
+        vec3 hit_point, normal;
+        
+        if (ray_triangle_intersect(ray, triangles[i], t, hit_point, normal))
+        {
+            if (t < closest_hit.t)
+            {
+                closest_hit.hit = true;
+                closest_hit.t = t;
+                closest_hit.point = hit_point;
+                closest_hit.normal = normal;
+                closest_hit.triangle_id = i;
+            }
+        }
+    }
+    
+    // Simple shading
+    uint32_t color = 0xFF000000; // Black background
+    if (closest_hit.hit)
+    {
+        // Simple diffuse lighting
+        vec3 light_dir = vec3(0.0f, 1.0f, 1.0f).normalize();
+        float ndotl = fmaxf(0.0f, closest_hit.normal.dot(light_dir));
+        
+        // Add some ambient lighting
+        float ambient = 0.2f;
+        float diffuse = ndotl * 0.8f;
+        float intensity = fminf(1.0f, ambient + diffuse);
+        
+        // Color based on triangle ID for variety
+        float r = 0.5f + 0.5f * sinf(closest_hit.triangle_id * 0.1f);
+        float g = 0.5f + 0.5f * sinf(closest_hit.triangle_id * 0.2f + 2.0f);
+        float b = 0.5f + 0.5f * sinf(closest_hit.triangle_id * 0.15f + 4.0f);
+        
+        int red = (int)(r * intensity * 255);
+        int green = (int)(g * intensity * 255);
+        int blue = (int)(b * intensity * 255);
+        
+        color = 0xFF000000 | (red << 16) | (green << 8) | blue;
+    }
+    
+    pixels[y * width + x] = color;
 }
 
 void update_transformation_matrices()
@@ -149,6 +304,19 @@ void update_transformation_matrices()
         0, 0, -1, 0};
 
     CUDA_CHECK(cudaMemcpyToSymbol(c_proj_matrix, proj_matrix, sizeof(proj_matrix)));
+    
+    // Update camera constants for ray tracing
+    float cam_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
+    float cam_forward[3] = {forward.x, forward.y, forward.z};
+    float cam_right[3] = {right.x, right.y, right.z};
+    float cam_up[3] = {up.x, up.y, up.z};
+    
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_pos, cam_pos, sizeof(cam_pos)));
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_forward, cam_forward, sizeof(cam_forward)));
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_right, cam_right, sizeof(cam_right)));
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_up, cam_up, sizeof(cam_up)));
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_fov, &camera.fov, sizeof(camera.fov)));
+    CUDA_CHECK(cudaMemcpyToSymbol(c_camera_aspect, &camera.aspect, sizeof(camera.aspect)));
 }
 
 void load_obj(const std::string &filename)
@@ -301,6 +469,76 @@ __global__ void transform_vertices_kernel(
     out_vertices[idx] = clip_pos;
 }
 
+void apply_rotation_to_triangles()
+{
+    // Apply rotation to triangles for ray tracing
+    float cx = cosf(rotation_x), sx = sinf(rotation_x);
+    float cy = cosf(rotation_y), sy = sinf(rotation_y);
+
+    float rotation_matrix[16] = {
+        cy, 0, sy, 0,
+        sx * sy, cx, -sx * cy, 0,
+        -cx * sy, sx, cx * cy, 0,
+        0, 0, 0, 1};
+
+    for (auto& tri : triangles)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            tri.v[i] = matrix_multiply(rotation_matrix, tri.v[i]);
+        }
+        // Recalculate normal after rotation
+        vec3 edge1 = tri.v[1] - tri.v[0];
+        vec3 edge2 = tri.v[2] - tri.v[0];
+        tri.normal = edge1.cross(edge2).normalize();
+    }
+}
+
+void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
+{
+    // Apply current rotation to triangles
+    apply_rotation_to_triangles();
+    
+    // Update camera constants
+    update_transformation_matrices();
+    
+    // Allocate device memory for triangles if needed
+    if (!d_triangles || current_allocated < triangles.size())
+    {
+        if (d_triangles)
+            CUDA_CHECK(cudaFree(d_triangles));
+        
+        CUDA_CHECK(cudaMalloc(&d_triangles, triangles.size() * sizeof(Triangle)));
+        current_allocated = triangles.size();
+    }
+    
+    // Allocate device memory for pixels
+    if (!d_pixels)
+    {
+        CUDA_CHECK(cudaMalloc(&d_pixels, width * height * sizeof(uint32_t)));
+    }
+    
+    // Copy triangles to device
+    CUDA_CHECK(cudaMemcpy(d_triangles, triangles.data(), triangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice));
+    
+    // Launch ray tracing kernel
+    dim3 blockSize(16, 16);
+    dim3 gridSize((width + blockSize.x - 1) / blockSize.x, (height + blockSize.y - 1) / blockSize.y);
+    
+    ray_trace_kernel<<<gridSize, blockSize>>>(d_pixels, width, height, d_triangles, triangles.size());
+    CUDA_CHECK(cudaDeviceSynchronize());
+    
+    // Check for kernel errors
+    cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess)
+    {
+        printf("CUDA ray tracing error: %s\n", cudaGetErrorString(err));
+    }
+    
+    // Copy result back to host
+    CUDA_CHECK(cudaMemcpy(pixels.data(), d_pixels, width * height * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+}
+
 void draw_wireframe(std::vector<uint32_t> &pixels, int width, int height)
 {
     // Clear screen with black
@@ -430,7 +668,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    SDL_Window *window = SDL_CreateWindow("CUDA OBJ Renderer",
+    SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer",
                                           SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           image_width, image_height, SDL_WINDOW_SHOWN);
     if (!window)
@@ -467,6 +705,7 @@ int main(int argc, char *argv[])
     std::cout << "W/S: Move camera forward/backward\n";
     std::cout << "A/D: Move camera left/right\n";
     std::cout << "Q/E: Move camera up/down\n";
+    std::cout << "R: Toggle between wireframe and ray tracing mode\n";
     std::cout << "ESC: Exit\n";
 
     bool running = true;
@@ -526,6 +765,11 @@ int main(int argc, char *argv[])
                     camera.position.y -= 0.5f;
                     need_redraw = true;
                     break;
+                case SDLK_r:
+                    ray_tracing_mode = !ray_tracing_mode;
+                    std::cout << "Switched to " << (ray_tracing_mode ? "ray tracing" : "wireframe") << " mode\n";
+                    need_redraw = true;
+                    break;
                 }
             }
         }
@@ -533,7 +777,15 @@ int main(int argc, char *argv[])
         if (need_redraw)
         {
             std::vector<uint32_t> pixels(image_width * image_height);
-            draw_wireframe(pixels, image_width, image_height);
+            
+            if (ray_tracing_mode)
+            {
+                render_ray_traced(pixels, image_width, image_height);
+            }
+            else
+            {
+                draw_wireframe(pixels, image_width, image_height);
+            }
 
             SDL_UpdateTexture(texture, nullptr, pixels.data(), image_width * sizeof(uint32_t));
             SDL_RenderClear(renderer);
@@ -551,6 +803,10 @@ int main(int argc, char *argv[])
         CUDA_CHECK(cudaFree(d_in_vertices));
     if (d_out_vertices)
         CUDA_CHECK(cudaFree(d_out_vertices));
+    if (d_triangles)
+        CUDA_CHECK(cudaFree(d_triangles));
+    if (d_pixels)
+        CUDA_CHECK(cudaFree(d_pixels));
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
