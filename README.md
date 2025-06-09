@@ -13,6 +13,8 @@ insert description here
 
 ### Instructions
 
+0. Connect to the ENGR Bender server (or any server with cuda-supported GPUs).
+
 1. Open your terminal and run:
 
    ```bash
