@@ -29,7 +29,7 @@ insert description here
 
 4. Note the number after `unix:` (e.g., `:12`). This is your display port.
 
-5. Go to [./install.sh]. Set your `DISPLAY` environment variable to match, replacing `<num>` with your port:
+5. Go to `[install.sh]`. Set your `DISPLAY` environment variable to match, replacing `<num>` with your port:
 
    ```bash
    export DISPLAY=localhost:<num>
@@ -53,7 +53,7 @@ insert description here
    rm -f ~/.Xauthority
    ```
 
-   Then restart your X server and try again.
+   Then disconnect from the server and reconnect again. Follow the instructions from the top again.
 
 8. Run the installation and compilation scripts
 
