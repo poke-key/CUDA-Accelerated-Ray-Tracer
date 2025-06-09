@@ -750,6 +750,7 @@ int main(int argc, char *argv[])
 
     const int SCREEN_WIDTH = 800;
     const int SCREEN_HEIGHT = 600;
+    const float ROTATE_STEP = 0.05f;
 
     // Create window
     SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer - Press R to toggle Ray Tracing",
@@ -810,12 +811,10 @@ int main(int argc, char *argv[])
 
     // Main loop
     bool quit = false;
-    bool mouse_pressed = false;
-    int last_mouse_x = 0, last_mouse_y = 0;
     SDL_Event e;
 
     std::cout << "Controls:\n";
-    std::cout << "  Mouse: Rotate model\n";
+    std::cout << "  Arrow keys: Rotate model\n";
     std::cout << "  R: Toggle ray tracing mode\n";
     std::cout << "  ESC: Exit\n";
     std::cout << "Current mode: " << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << std::endl;
@@ -834,45 +833,31 @@ int main(int argc, char *argv[])
             }
             else if (e.type == SDL_KEYDOWN)
             {
-                if (e.key.keysym.sym == SDLK_ESCAPE)
+                switch (e.key.keysym.sym)
                 {
+                case SDLK_ESCAPE:
                     quit = true;
-                }
-                else if (e.key.keysym.sym == SDLK_r)
-                {
+                    break;
+                case SDLK_r:
                     ray_tracing_mode = !ray_tracing_mode;
                     std::cout << "Switched to " << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << " mode" << std::endl;
+                    break;
+                case SDLK_LEFT:
+                    rotation_y -= ROTATE_STEP;
+                    break;
+                case SDLK_RIGHT:
+                    rotation_y += ROTATE_STEP;
+                    break;
+                case SDLK_UP:
+                    rotation_x -= ROTATE_STEP;
+                    break;
+                case SDLK_DOWN:
+                    rotation_x += ROTATE_STEP;
+                    break;
                 }
-            }
-            else if (e.type == SDL_MOUSEBUTTONDOWN)
-            {
-                if (e.button.button == SDL_BUTTON_LEFT)
-                {
-                    mouse_pressed = true;
-                    last_mouse_x = e.button.x;
-                    last_mouse_y = e.button.y;
-                }
-            }
-            else if (e.type == SDL_MOUSEBUTTONUP)
-            {
-                if (e.button.button == SDL_BUTTON_LEFT)
-                {
-                    mouse_pressed = false;
-                }
-            }
-            else if (e.type == SDL_MOUSEMOTION && mouse_pressed)
-            {
-                int dx = e.motion.x - last_mouse_x;
-                int dy = e.motion.y - last_mouse_y;
-
-                rotation_y += dx * 0.01f;
-                rotation_x += dy * 0.01f;
 
                 // Clamp rotation_x to prevent flipping
                 rotation_x = std::max(-1.5f, std::min(1.5f, rotation_x));
-
-                last_mouse_x = e.motion.x;
-                last_mouse_y = e.motion.y;
             }
         }
 
@@ -910,7 +895,7 @@ int main(int argc, char *argv[])
         auto current_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(current_time - last_time);
 
-        if (duration.count() >= 1000) // Every second
+        if (duration.count() >= 10000) // Every 10 seconds
         {
             auto render_time = std::chrono::duration_cast<std::chrono::microseconds>(render_end - render_start);
             double fps = frame_count * 1000.0 / duration.count();
