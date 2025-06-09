@@ -127,6 +127,9 @@ Camera camera(800, 600);
 float rotation_x = 0.0f;
 float rotation_y = 0.0f;
 
+// Zoom
+float zoom = 1.0f;
+
 // Persistent device memory pointers
 vec3 *d_in_vertices = nullptr;
 vec3 *d_out_vertices = nullptr;
@@ -321,7 +324,9 @@ void update_transformation_matrices()
     CUDA_CHECK(cudaMemcpyToSymbol(c_rotation_matrix, rotation_matrix, sizeof(rotation_matrix)));
 
     // Create view matrix (same as main2.cu)
-    vec3 forward = (camera.target - camera.position).normalize();
+    vec3 zoom_position = camera.position * zoom;
+
+    vec3 forward = (camera.target - zoom_position).normalize();
     vec3 right = vec3(forward.y * camera.up.z - forward.z * camera.up.y,
                       forward.z * camera.up.x - forward.x * camera.up.z,
                       forward.x * camera.up.y - forward.y * camera.up.x)
@@ -351,7 +356,7 @@ void update_transformation_matrices()
     CUDA_CHECK(cudaMemcpyToSymbol(c_proj_matrix, proj_matrix, sizeof(proj_matrix)));
 
     // Update camera constants for ray tracing
-    float cam_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
+    float cam_pos[3] = {zoom_position.x, zoom_position.y, zoom_position.z};
     float cam_forward[3] = {forward.x, forward.y, forward.z};
     float cam_right[3] = {right.x, right.y, right.z};
     float cam_up[3] = {up.x, up.y, up.z};
@@ -607,8 +612,10 @@ bool project_point(const vec3 &world_pos, int width, int height, int &x, int &y)
 
     vec3 rotated = matrix_multiply(rotation_matrix, world_pos);
 
+    vec3 zoom_position = camera.position * zoom;
+
     // Apply view transformation
-    vec3 forward = (camera.target - camera.position).normalize();
+    vec3 forward = (camera.target - zoom_position).normalize();
     vec3 right = vec3(forward.y * camera.up.z - forward.z * camera.up.y,
                       forward.z * camera.up.x - forward.x * camera.up.z,
                       forward.x * camera.up.y - forward.y * camera.up.x)
@@ -621,15 +628,15 @@ bool project_point(const vec3 &world_pos, int width, int height, int &x, int &y)
     view_matrix[0] = right.x;
     view_matrix[4] = right.y;
     view_matrix[8] = right.z;
-    view_matrix[12] = -(right.x * camera.position.x + right.y * camera.position.y + right.z * camera.position.z);
+    view_matrix[12] = -(right.x * zoom_position.x + right.y * zoom_position.y + right.z * zoom_position.z);
+    view_matrix[13] = -(up.x * zoom_position.x + up.y * zoom_position.y + up.z * zoom_position.z);
+    view_matrix[14] = forward.x * zoom_position.x + forward.y * zoom_position.y + forward.z * zoom_position.z;
     view_matrix[1] = up.x;
     view_matrix[5] = up.y;
     view_matrix[9] = up.z;
-    view_matrix[13] = -(up.x * camera.position.x + up.y * camera.position.y + up.z * camera.position.z);
     view_matrix[2] = -forward.x;
     view_matrix[6] = -forward.y;
     view_matrix[10] = -forward.z;
-    view_matrix[14] = forward.x * camera.position.x + forward.y * camera.position.y + forward.z * camera.position.z;
     view_matrix[3] = 0;
     view_matrix[7] = 0;
     view_matrix[11] = 0;
@@ -853,6 +860,12 @@ int main(int argc, char *argv[])
                     break;
                 case SDLK_DOWN:
                     rotation_x += ROTATE_STEP;
+                    break;
+                case SDLK_w:
+                    zoom = std::min(3.0f, zoom + 0.1f);
+                    break;
+                case SDLK_s:
+                    zoom = std::max(0.1f, zoom - 0.1f);
                     break;
                 }
 
