@@ -7,6 +7,7 @@
 #include <cmath>
 #include <chrono>
 #include <functional>
+
 #include <SDL.h>
 
 #define TINYOBJLOADER_IMPLEMENTATION
@@ -29,7 +30,6 @@
 
 // Constant memory for matrices
 __constant__ float c_rotation_matrix[16];
-__constant__ float c_inv_rotation_matrix[16];
 __constant__ float c_view_matrix[16];
 __constant__ float c_proj_matrix[16];
 
@@ -40,21 +40,6 @@ __constant__ float c_camera_right[3];
 __constant__ float c_camera_up[3];
 __constant__ float c_camera_fov;
 __constant__ float c_camera_aspect;
-
-// Simple BVH node for acceleration
-struct BVHNode
-{
-    float min_x, min_y, min_z;
-    float max_x, max_y, max_z;
-    int first_triangle;
-    int triangle_count;
-    int left_child;
-    int right_child;
-    
-    __host__ __device__ BVHNode() : min_x(FLT_MAX), min_y(FLT_MAX), min_z(FLT_MAX),
-                                   max_x(-FLT_MAX), max_y(-FLT_MAX), max_z(-FLT_MAX),
-                                   first_triangle(-1), triangle_count(0), left_child(-1), right_child(-1) {}
-};
 
 struct vec3
 {
@@ -81,13 +66,9 @@ struct Ray
 {
     vec3 origin;
     vec3 direction;
-    vec3 inv_direction;
     
     __host__ __device__ Ray() {}
-    __host__ __device__ Ray(const vec3& o, const vec3& d) : origin(o), direction(d) 
-    {
-        inv_direction = vec3(1.0f / d.x, 1.0f / d.y, 1.0f / d.z);
-    }
+    __host__ __device__ Ray(const vec3& o, const vec3& d) : origin(o), direction(d) {}
     __host__ __device__ vec3 at(float t) const { return origin + direction * t; }
 };
 
@@ -117,28 +98,6 @@ struct Triangle
         vec3 edge2 = c - a;
         normal = edge1.cross(edge2).normalize();
     }
-    
-    __host__ __device__ vec3 get_centroid() const
-    {
-        return (v[0] + v[1] + v[2]) * (1.0f / 3.0f);
-    }
-    
-    __host__ __device__ void get_bounds(vec3& min_bound, vec3& max_bound) const
-    {
-        min_bound = v[0];
-        max_bound = v[0];
-        
-        for (int i = 1; i < 3; i++)
-        {
-            min_bound.x = fminf(min_bound.x, v[i].x);
-            min_bound.y = fminf(min_bound.y, v[i].y);
-            min_bound.z = fminf(min_bound.z, v[i].z);
-            
-            max_bound.x = fmaxf(max_bound.x, v[i].x);
-            max_bound.y = fmaxf(max_bound.y, v[i].y);
-            max_bound.z = fmaxf(max_bound.z, v[i].z);
-        }
-    }
 };
 
 struct Camera
@@ -158,8 +117,6 @@ struct Camera
 
 std::vector<Triangle> triangles;
 std::vector<Triangle> original_triangles;  // Keep original data unchanged
-std::vector<BVHNode> bvh_nodes;
-std::vector<int> triangle_indices;
 vec3 model_center;
 float model_scale = 1.0f;
 Camera camera(800, 600);
@@ -167,23 +124,16 @@ Camera camera(800, 600);
 // Rotation angles
 float rotation_x = 0.0f;
 float rotation_y = 0.0f;
-float last_rotation_x = -999.0f;  // Track if rotation changed
-float last_rotation_y = -999.0f;
 
 // Persistent device memory pointers
 vec3 *d_in_vertices = nullptr;
 vec3 *d_out_vertices = nullptr;
 Triangle *d_triangles = nullptr;
-Triangle *d_original_triangles = nullptr;
-BVHNode *d_bvh_nodes = nullptr;
-int *d_triangle_indices = nullptr;
 uint32_t *d_pixels = nullptr;
 size_t current_allocated = 0;
-size_t current_bvh_allocated = 0;
 
 // Rendering mode
 bool ray_tracing_mode = false;
-bool use_bvh = true;  // BVH acceleration
 
 // Matrix operations
 __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
@@ -201,30 +151,6 @@ __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
     }
 
     return vec3(x, y, z);
-}
-
-// Fast ray-box intersection
-__device__ bool ray_box_intersect(const Ray& ray, const vec3& box_min, const vec3& box_max, float& t_min, float& t_max)
-{
-    float t1 = (box_min.x - ray.origin.x) * ray.inv_direction.x;
-    float t2 = (box_max.x - ray.origin.x) * ray.inv_direction.x;
-    
-    t_min = fminf(t1, t2);
-    t_max = fmaxf(t1, t2);
-    
-    t1 = (box_min.y - ray.origin.y) * ray.inv_direction.y;
-    t2 = (box_max.y - ray.origin.y) * ray.inv_direction.y;
-    
-    t_min = fmaxf(t_min, fminf(t1, t2));
-    t_max = fminf(t_max, fmaxf(t1, t2));
-    
-    t1 = (box_min.z - ray.origin.z) * ray.inv_direction.z;
-    t2 = (box_max.z - ray.origin.z) * ray.inv_direction.z;
-    
-    t_min = fmaxf(t_min, fminf(t1, t2));
-    t_max = fminf(t_max, fmaxf(t1, t2));
-    
-    return t_max >= t_min && t_max > 0.0f;
 }
 
 // Ray-triangle intersection using Möller-Trumbore algorithm
@@ -265,88 +191,9 @@ __device__ bool ray_triangle_intersect(const Ray& ray, const Triangle& tri, floa
     return false; // Line intersection but not ray intersection
 }
 
-// Transform triangle by rotation matrix
-__device__ Triangle transform_triangle(const Triangle& original_tri)
-{
-    Triangle transformed_tri;
-    
-    // Transform vertices
-    for (int i = 0; i < 3; i++)
-    {
-        transformed_tri.v[i] = matrix_multiply(c_rotation_matrix, original_tri.v[i]);
-    }
-    
-    // Transform normal
-    transformed_tri.normal = matrix_multiply(c_rotation_matrix, original_tri.normal);
-    
-    return transformed_tri;
-}
-
-// Optimized ray tracing with BVH
-__device__ bool trace_ray_bvh(const Ray& ray, const Triangle* triangles, const BVHNode* bvh_nodes, 
-                             const int* triangle_indices, HitInfo& hit_info)
-{
-    int stack[64];  // BVH traversal stack
-    int stack_ptr = 0;
-    stack[stack_ptr++] = 0;  // Start with root node
-    
-    bool found_hit = false;
-    
-    while (stack_ptr > 0)
-    {
-        int node_idx = stack[--stack_ptr];
-        const BVHNode& node = bvh_nodes[node_idx];
-        
-        // Test ray against bounding box
-        float t_min, t_max;
-        vec3 box_min(node.min_x, node.min_y, node.min_z);
-        vec3 box_max(node.max_x, node.max_y, node.max_z);
-        
-        if (!ray_box_intersect(ray, box_min, box_max, t_min, t_max) || t_min > hit_info.t)
-            continue;
-        
-        if (node.triangle_count > 0)  // Leaf node
-        {
-            // Test triangles in this leaf
-            for (int i = 0; i < node.triangle_count; i++)
-            {
-                int tri_idx = triangle_indices[node.first_triangle + i];
-                Triangle transformed_tri = transform_triangle(triangles[tri_idx]);
-                
-                float t;
-                vec3 hit_point, normal;
-                
-                if (ray_triangle_intersect(ray, transformed_tri, t, hit_point, normal))
-                {
-                    if (t < hit_info.t)
-                    {
-                        hit_info.hit = true;
-                        hit_info.t = t;
-                        hit_info.point = hit_point;
-                        hit_info.normal = normal;
-                        hit_info.triangle_id = tri_idx;
-                        found_hit = true;
-                    }
-                }
-            }
-        }
-        else  // Internal node
-        {
-            // Add children to stack (closer one first for better early termination)
-            if (node.left_child >= 0)
-                stack[stack_ptr++] = node.left_child;
-            if (node.right_child >= 0)
-                stack[stack_ptr++] = node.right_child;
-        }
-    }
-    
-    return found_hit;
-}
-
 // CUDA kernel for ray generation and tracing
 __global__ void ray_trace_kernel(uint32_t* pixels, int width, int height, 
-                                const Triangle* triangles, const BVHNode* bvh_nodes,
-                                const int* triangle_indices, int num_triangles, bool use_bvh_accel)
+                                const Triangle* triangles, int num_triangles)
 {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -369,33 +216,22 @@ __global__ void ray_trace_kernel(uint32_t* pixels, int width, int height,
     vec3 ray_dir = (camera_forward + camera_right * u + camera_up * v).normalize();
     Ray ray(camera_pos, ray_dir);
     
-    // Test intersections
+    // Test intersections with all triangles
     HitInfo closest_hit;
-    
-    if (use_bvh_accel && bvh_nodes)
+    for (int i = 0; i < num_triangles; i++)
     {
-        trace_ray_bvh(ray, triangles, bvh_nodes, triangle_indices, closest_hit);
-    }
-    else
-    {
-        // Fallback: brute force (but with on-GPU transformation)
-        for (int i = 0; i < num_triangles; i++)
+        float t;
+        vec3 hit_point, normal;
+        
+        if (ray_triangle_intersect(ray, triangles[i], t, hit_point, normal))
         {
-            Triangle transformed_tri = transform_triangle(triangles[i]);
-            
-            float t;
-            vec3 hit_point, normal;
-            
-            if (ray_triangle_intersect(ray, transformed_tri, t, hit_point, normal))
+            if (t < closest_hit.t)
             {
-                if (t < closest_hit.t)
-                {
-                    closest_hit.hit = true;
-                    closest_hit.t = t;
-                    closest_hit.point = hit_point;
-                    closest_hit.normal = normal;
-                    closest_hit.triangle_id = i;
-                }
+                closest_hit.hit = true;
+                closest_hit.t = t;
+                closest_hit.point = hit_point;
+                closest_hit.normal = normal;
+                closest_hit.triangle_id = i;
             }
         }
     }
@@ -426,89 +262,6 @@ __global__ void ray_trace_kernel(uint32_t* pixels, int width, int height,
     }
     
     pixels[y * width + x] = color;
-}
-
-// Simple BVH construction
-void build_bvh()
-{
-    if (original_triangles.empty()) return;
-    
-    std::cout << "Building BVH for " << original_triangles.size() << " triangles...\n";
-    
-    bvh_nodes.clear();
-    triangle_indices.clear();
-    
-    // Initialize triangle indices
-    triangle_indices.resize(original_triangles.size());
-    for (size_t i = 0; i < original_triangles.size(); i++)
-    {
-        triangle_indices[i] = (int)i;
-    }
-    
-    // Simple recursive BVH construction
-    std::function<int(int, int)> build_node = [&](int first_tri, int tri_count) -> int
-    {
-        int node_idx = (int)bvh_nodes.size();
-        bvh_nodes.emplace_back();
-        BVHNode& node = bvh_nodes[node_idx];
-        
-        // Calculate bounding box
-        vec3 min_bound(FLT_MAX, FLT_MAX, FLT_MAX);
-        vec3 max_bound(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-        
-        for (int i = 0; i < tri_count; i++)
-        {
-            vec3 tri_min, tri_max;
-            original_triangles[triangle_indices[first_tri + i]].get_bounds(tri_min, tri_max);
-            
-            min_bound.x = fminf(min_bound.x, tri_min.x);
-            min_bound.y = fminf(min_bound.y, tri_min.y);
-            min_bound.z = fminf(min_bound.z, tri_min.z);
-            
-            max_bound.x = fmaxf(max_bound.x, tri_max.x);
-            max_bound.y = fmaxf(max_bound.y, tri_max.y);
-            max_bound.z = fmaxf(max_bound.z, tri_max.z);
-        }
-        
-        node.min_x = min_bound.x; node.min_y = min_bound.y; node.min_z = min_bound.z;
-        node.max_x = max_bound.x; node.max_y = max_bound.y; node.max_z = max_bound.z;
-        
-        // Leaf node if few triangles
-        if (tri_count <= 16)
-        {
-            node.first_triangle = first_tri;
-            node.triangle_count = tri_count;
-            return node_idx;
-        }
-        
-        // Find best split axis (longest axis)
-        vec3 extent = max_bound - min_bound;
-        int split_axis = (extent.x > extent.y) ? ((extent.x > extent.z) ? 0 : 2) : ((extent.y > extent.z) ? 1 : 2);
-        
-        // Sort triangles by centroid along split axis
-        std::sort(triangle_indices.begin() + first_tri, triangle_indices.begin() + first_tri + tri_count,
-                 [&](int a, int b) {
-                     vec3 centroid_a = original_triangles[a].get_centroid();
-                     vec3 centroid_b = original_triangles[b].get_centroid();
-                     return (split_axis == 0) ? (centroid_a.x < centroid_b.x) :
-                            (split_axis == 1) ? (centroid_a.y < centroid_b.y) :
-                                               (centroid_a.z < centroid_b.z);
-                 });
-        
-        // Split in half
-        int mid = tri_count / 2;
-        node.left_child = build_node(first_tri, mid);
-        node.right_child = build_node(first_tri + mid, tri_count - mid);
-        
-        return node_idx;
-    };
-    
-    if (!original_triangles.empty())
-    {
-        build_node(0, (int)original_triangles.size());
-    }
-    
-    std::cout << "BVH built with " << bvh_nodes.size() << " nodes\n";
 }
 
 void update_transformation_matrices()
@@ -655,9 +408,6 @@ void load_obj(const std::string &filename)
         std::cout << "v1: " << triangles[0].v[1].x << ", " << triangles[0].v[1].y << ", " << triangles[0].v[1].z << "\n";
         std::cout << "v2: " << triangles[0].v[2].x << ", " << triangles[0].v[2].y << ", " << triangles[0].v[2].z << "\n";
     }
-    
-    // Build BVH acceleration structure
-    build_bvh();
 }
 
 void draw_line(std::vector<uint32_t> &pixels, int width, int height,
@@ -725,42 +475,51 @@ __global__ void transform_vertices_kernel(
     out_vertices[idx] = clip_pos;
 }
 
+void apply_rotation_to_triangles()
+{
+    // Apply rotation to triangles for ray tracing
+    float cx = cosf(rotation_x), sx = sinf(rotation_x);
+    float cy = cosf(rotation_y), sy = sinf(rotation_y);
+
+    float rotation_matrix[16] = {
+        cy, 0, sy, 0,
+        sx * sy, cx, -sx * cy, 0,
+        -cx * sy, sx, cx * cy, 0,
+        0, 0, 0, 1};
+
+    // Reset triangles to original and apply rotation
+    triangles = original_triangles;  // Start from original
+    
+    for (auto& tri : triangles)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            tri.v[i] = matrix_multiply(rotation_matrix, tri.v[i]);
+        }
+        // Recalculate normal after rotation
+        vec3 edge1 = tri.v[1] - tri.v[0];
+        vec3 edge2 = tri.v[2] - tri.v[0];
+        tri.normal = edge1.cross(edge2).normalize();
+    }
+}
+
 void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
 {
-    // Only update transformation matrices (no triangle copying!)
+    // Apply current rotation to triangles (like the working version)
+    apply_rotation_to_triangles();
+    
+    // Update camera constants
     update_transformation_matrices();
     
-    // Allocate device memory for original triangles if needed (one time only)
-    if (!d_original_triangles || current_allocated < original_triangles.size())
+    // Allocate device memory for triangles if needed
+    if (!d_triangles || current_allocated < triangles.size())
     {
-        if (d_original_triangles)
-            CUDA_CHECK(cudaFree(d_original_triangles));
+        if (d_triangles)
+            CUDA_CHECK(cudaFree(d_triangles));
         
-        CUDA_CHECK(cudaMalloc(&d_original_triangles, original_triangles.size() * sizeof(Triangle)));
-        CUDA_CHECK(cudaMemcpy(d_original_triangles, original_triangles.data(), 
-                   original_triangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice));
-        current_allocated = original_triangles.size();
-        std::cout << "Copied " << original_triangles.size() << " triangles to GPU (one-time)\n";
-    }
-    
-    // Allocate device memory for BVH if needed (one time only)
-    if (use_bvh && !bvh_nodes.empty() && (!d_bvh_nodes || current_bvh_allocated < bvh_nodes.size()))
-    {
-        if (d_bvh_nodes)
-            CUDA_CHECK(cudaFree(d_bvh_nodes));
-        if (d_triangle_indices)
-            CUDA_CHECK(cudaFree(d_triangle_indices));
-        
-        CUDA_CHECK(cudaMalloc(&d_bvh_nodes, bvh_nodes.size() * sizeof(BVHNode)));
-        CUDA_CHECK(cudaMalloc(&d_triangle_indices, triangle_indices.size() * sizeof(int)));
-        
-        CUDA_CHECK(cudaMemcpy(d_bvh_nodes, bvh_nodes.data(), 
-                   bvh_nodes.size() * sizeof(BVHNode), cudaMemcpyHostToDevice));
-        CUDA_CHECK(cudaMemcpy(d_triangle_indices, triangle_indices.data(), 
-                   triangle_indices.size() * sizeof(int), cudaMemcpyHostToDevice));
-        
-        current_bvh_allocated = bvh_nodes.size();
-        std::cout << "Copied BVH (" << bvh_nodes.size() << " nodes) to GPU (one-time)\n";
+        CUDA_CHECK(cudaMalloc(&d_triangles, triangles.size() * sizeof(Triangle)));
+        current_allocated = triangles.size();
+        std::cout << "Allocated GPU memory for " << triangles.size() << " triangles\n";
     }
     
     // Allocate device memory for pixels
@@ -769,13 +528,14 @@ void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
         CUDA_CHECK(cudaMalloc(&d_pixels, width * height * sizeof(uint32_t)));
     }
     
+    // Copy transformed triangles to device (like the working version)
+    CUDA_CHECK(cudaMemcpy(d_triangles, triangles.data(), triangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice));
+    
     // Launch ray tracing kernel
     dim3 blockSize(16, 16);
     dim3 gridSize((width + blockSize.x - 1) / blockSize.x, (height + blockSize.y - 1) / blockSize.y);
     
-    ray_trace_kernel<<<gridSize, blockSize>>>(d_pixels, width, height, d_original_triangles, 
-                                              d_bvh_nodes, d_triangle_indices, 
-                                              original_triangles.size(), use_bvh);
+    ray_trace_kernel<<<gridSize, blockSize>>>(d_pixels, width, height, d_triangles, triangles.size());
     CUDA_CHECK(cudaDeviceSynchronize());
     
     // Check for kernel errors
@@ -916,7 +676,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer (Optimized)",
+    SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer (Fixed)",
                                           SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           image_width, image_height, SDL_WINDOW_SHOWN);
     if (!window)
@@ -954,13 +714,7 @@ int main(int argc, char *argv[])
     std::cout << "A/D: Move camera left/right\n";
     std::cout << "Q/E: Move camera up/down\n";
     std::cout << "R: Toggle between wireframe and ray tracing mode\n";
-    std::cout << "B: Toggle BVH acceleration (ray tracing mode only)\n";
     std::cout << "ESC: Exit\n\n";
-    
-    std::cout << "Performance tips:\n";
-    std::cout << "- Ray tracing mode with BVH should be much faster\n";
-    std::cout << "- First render may be slower due to GPU memory allocation\n";
-    std::cout << "- Large models (800k+ triangles) benefit most from BVH\n\n";
 
     bool running = true;
     bool need_redraw = true;
@@ -1024,18 +778,6 @@ int main(int argc, char *argv[])
                     std::cout << "Switched to " << (ray_tracing_mode ? "ray tracing" : "wireframe") << " mode\n";
                     need_redraw = true;
                     break;
-                case SDLK_b:
-                    if (ray_tracing_mode)
-                    {
-                        use_bvh = !use_bvh;
-                        std::cout << "BVH acceleration " << (use_bvh ? "enabled" : "disabled") << "\n";
-                        need_redraw = true;
-                    }
-                    else
-                    {
-                        std::cout << "BVH toggle only works in ray tracing mode\n";
-                    }
-                    break;
                 }
             }
         }
@@ -1067,7 +809,7 @@ int main(int argc, char *argv[])
             if (++frame_count % 10 == 0)  // Print timing every 10 frames
             {
                 std::cout << "Frame time: " << duration.count() << "ms ("
-                         << (ray_tracing_mode ? (use_bvh ? "RT+BVH" : "RT") : "Wireframe") << ")\n";
+                         << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << ")\n";
             }
 
             need_redraw = false;
@@ -1083,12 +825,6 @@ int main(int argc, char *argv[])
         CUDA_CHECK(cudaFree(d_out_vertices));
     if (d_triangles)
         CUDA_CHECK(cudaFree(d_triangles));
-    if (d_original_triangles)
-        CUDA_CHECK(cudaFree(d_original_triangles));
-    if (d_bvh_nodes)
-        CUDA_CHECK(cudaFree(d_bvh_nodes));
-    if (d_triangle_indices)
-        CUDA_CHECK(cudaFree(d_triangle_indices));
     if (d_pixels)
         CUDA_CHECK(cudaFree(d_pixels));
     SDL_DestroyTexture(texture);
