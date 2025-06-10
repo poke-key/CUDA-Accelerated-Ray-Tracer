@@ -16,6 +16,9 @@
 #include <cuda_runtime.h>
 #include <device_launch_parameters.h>
 
+#define SCREEN_WIDTH 800
+#define SCREEN_HEIGHT 600
+
 #define CUDA_CHECK(call)                                                      \
     do                                                                        \
     {                                                                         \
@@ -118,24 +121,23 @@ struct Camera
 };
 
 std::vector<Triangle> triangles;
-std::vector<Triangle> original_triangles;
 vec3 model_center;
 float model_scale = 1.0f;
-Camera camera(800, 600);
+Camera camera(SCREEN_WIDTH, SCREEN_HEIGHT);
 
-// Rotation angles
+// Rotation angles and zoom
 float rotation_x = 0.0f;
 float rotation_y = 0.0f;
-
-// Zoom
 float zoom = 1.0f;
 
+// Track if transformation needs update
+bool transformation_dirty = true;
+
 // Persistent device memory pointers
-vec3 *d_in_vertices = nullptr;
-vec3 *d_out_vertices = nullptr;
-Triangle *d_triangles = nullptr;
+Triangle *d_original_triangles = nullptr; // Original triangles on GPU
+Triangle *d_triangles = nullptr;          // Transformed triangles on GPU
 uint32_t *d_pixels = nullptr;
-size_t current_allocated = 0;
+size_t num_triangles = 0;
 
 // Rendering mode
 bool ray_tracing_mode = true;
@@ -156,6 +158,28 @@ __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
     }
 
     return vec3(x, y, z);
+}
+
+// GPU kernel to transform triangles
+__global__ void transform_triangles_kernel(const Triangle *original_triangles,
+                                           Triangle *transformed_triangles,
+                                           int num_triangles)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_triangles)
+        return;
+
+    const Triangle &orig = original_triangles[idx];
+    Triangle &trans = transformed_triangles[idx];
+
+    // Transform vertices
+    for (int i = 0; i < 3; i++)
+    {
+        trans.v[i] = matrix_multiply(c_rotation_matrix, orig.v[i]);
+    }
+
+    // Transform normal (use rotation matrix for normal transformation)
+    trans.normal = matrix_multiply(c_rotation_matrix, orig.normal).normalize();
 }
 
 // Ray-triangle intersection using Möller-Trumbore algorithm
@@ -268,10 +292,31 @@ __global__ void ray_trace_kernel(uint32_t *pixels, int width, int height,
     // White background, black object with gray shadows
     uint32_t color = 0xFFFFFFFF; // White background
 
+    // Light sphere visualization
+    vec3 light_pos = vec3(2.0f, 3.0f, 2.0f);
+    float light_radius = 0.1f; // Small sphere
+
+    // Check if ray hits light sphere
+    vec3 oc = ray.origin - light_pos;
+    float a = ray.direction.dot(ray.direction);
+    float b = 2.0f * oc.dot(ray.direction);
+    float c = oc.dot(oc) - light_radius * light_radius;
+    float discriminant = b * b - 4 * a * c;
+
+    if (discriminant >= 0)
+    {
+        float t = (-b - sqrtf(discriminant)) / (2.0f * a);
+        if (t > 0.001f)
+        { // Valid intersection
+            // Bright yellow light sphere
+            pixels[y * width + x] = 0xFFFF00FF; // RGBA: Yellow with full alpha
+            return;                             // Don't check triangles if we hit the light
+        }
+    }
+
     if (closest_hit.hit)
     {
         // Light setup - position light above and to the side
-        vec3 light_pos = vec3(2.0f, 3.0f, 2.0f);
         vec3 light_dir = (light_pos - closest_hit.point).normalize();
         float light_distance = (light_pos - closest_hit.point).length();
 
@@ -282,6 +327,7 @@ __global__ void ray_trace_kernel(uint32_t *pixels, int width, int height,
         bool in_shadow = shadow_ray_test(closest_hit.point, light_dir, light_distance,
                                          closest_hit.normal, triangles, num_triangles);
 
+        // bool in_shadow = false;
         float intensity;
         if (in_shadow)
         {
@@ -303,7 +349,7 @@ __global__ void ray_trace_kernel(uint32_t *pixels, int width, int height,
         int gray_value = (int)((1.0f - intensity) * 255); // Invert so 0 = white, 1 = black
         gray_value = fmaxf(0, fminf(255, gray_value));
 
-        color = 0xFF000000 | (gray_value << 16) | (gray_value << 8) | gray_value;
+        color = (gray_value << 24) | (gray_value << 16) | (gray_value << 8) | 0xFF;
     }
 
     pixels[y * width + x] = color;
@@ -311,6 +357,9 @@ __global__ void ray_trace_kernel(uint32_t *pixels, int width, int height,
 
 void update_transformation_matrices()
 {
+    if (!transformation_dirty)
+        return;
+
     // Create rotation matrix (same as main2.cu)
     float cx = cosf(rotation_x), sx = sinf(rotation_x);
     float cy = cosf(rotation_y), sy = sinf(rotation_y);
@@ -367,6 +416,8 @@ void update_transformation_matrices()
     CUDA_CHECK(cudaMemcpyToSymbol(c_camera_up, cam_up, sizeof(cam_up)));
     CUDA_CHECK(cudaMemcpyToSymbol(c_camera_fov, &camera.fov, sizeof(camera.fov)));
     CUDA_CHECK(cudaMemcpyToSymbol(c_camera_aspect, &camera.aspect, sizeof(camera.aspect)));
+
+    transformation_dirty = false;
 }
 
 void load_obj(const std::string &filename)
@@ -418,7 +469,6 @@ void load_obj(const std::string &filename)
 
     // Extract triangles (same as main2.cu)
     triangles.clear();
-    original_triangles.clear();
     for (const auto &shape : shapes)
     {
         for (size_t f = 0; f < shape.mesh.indices.size(); f += 3)
@@ -444,12 +494,27 @@ void load_obj(const std::string &filename)
             {
                 Triangle tri(vertices[0], vertices[1], vertices[2]);
                 triangles.push_back(tri);
-                original_triangles.push_back(tri);
             }
         }
     }
 
-    std::cout << "Extracted " << triangles.size() << " triangles.\n";
+    num_triangles = triangles.size();
+    std::cout << "Extracted " << num_triangles << " triangles.\n";
+
+    // Allocate GPU memory for original triangles (one-time allocation)
+    if (d_original_triangles)
+        CUDA_CHECK(cudaFree(d_original_triangles));
+    if (d_triangles)
+        CUDA_CHECK(cudaFree(d_triangles));
+
+    CUDA_CHECK(cudaMalloc(&d_original_triangles, num_triangles * sizeof(Triangle)));
+    CUDA_CHECK(cudaMalloc(&d_triangles, num_triangles * sizeof(Triangle)));
+
+    // Copy original triangles to GPU (one-time copy)
+    CUDA_CHECK(cudaMemcpy(d_original_triangles, triangles.data(),
+                          num_triangles * sizeof(Triangle), cudaMemcpyHostToDevice));
+
+    std::cout << "Uploaded " << num_triangles << " triangles to GPU\n";
 }
 
 void draw_line(std::vector<uint32_t> &pixels, int width, int height,
@@ -486,92 +551,35 @@ void draw_line(std::vector<uint32_t> &pixels, int width, int height,
     }
 }
 
-__global__ void transform_vertices_kernel(
-    const vec3 *in_vertices,
-    vec3 *out_vertices,
-    int num_vertices)
-{
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= num_vertices)
-        return;
-
-    vec3 v = in_vertices[idx];
-
-    // Apply transformations using constant memory matrices
-    vec3 rotated = matrix_multiply(c_rotation_matrix, v);
-    vec3 view_pos = matrix_multiply(c_view_matrix, rotated);
-    vec3 clip_pos = matrix_multiply(c_proj_matrix, view_pos);
-
-    out_vertices[idx] = clip_pos;
-}
-
-void apply_rotation_to_triangles()
-{
-    // Apply rotation to triangles for ray tracing
-    float cx = cosf(rotation_x), sx = sinf(rotation_x);
-    float cy = cosf(rotation_y), sy = sinf(rotation_y);
-
-    float rotation_matrix[16] = {
-        cy, 0, sy, 0,
-        sx * sy, cx, -sx * cy, 0,
-        -cx * sy, sx, cx * cy, 0,
-        0, 0, 0, 1};
-
-    // Reset triangles to original and apply rotation
-    triangles = original_triangles;
-
-    for (auto &tri : triangles)
-    {
-        for (int i = 0; i < 3; i++)
-        {
-            tri.v[i] = matrix_multiply(rotation_matrix, tri.v[i]);
-        }
-        // Recalculate normal after rotation
-        vec3 edge1 = tri.v[1] - tri.v[0];
-        vec3 edge2 = tri.v[2] - tri.v[0];
-        tri.normal = edge1.cross(edge2).normalize();
-    }
-}
-
 void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
 {
-    if (triangles.empty())
+    if (num_triangles == 0)
     {
         std::fill(pixels.begin(), pixels.end(), 0xFFFFFFFF); // White background
         return;
     }
 
-    // Apply current rotation to triangles
-    apply_rotation_to_triangles();
-
-    // Update camera constants
+    // Update transformation matrices if needed
     update_transformation_matrices();
 
-    // Allocate device memory for triangles if needed
-    if (!d_triangles || current_allocated < triangles.size())
-    {
-        if (d_triangles)
-            CUDA_CHECK(cudaFree(d_triangles));
+    // Transform triangles on GPU
+    int blockSize = 256;
+    int gridSize = (num_triangles + blockSize - 1) / blockSize;
+    transform_triangles_kernel<<<gridSize, blockSize>>>(d_original_triangles, d_triangles, num_triangles);
+    CUDA_CHECK(cudaDeviceSynchronize());
 
-        CUDA_CHECK(cudaMalloc(&d_triangles, triangles.size() * sizeof(Triangle)));
-        current_allocated = triangles.size();
-        std::cout << "Allocated GPU memory for " << triangles.size() << " triangles\n";
-    }
-
-    // Allocate device memory for pixels
+    // Allocate device memory for pixels if needed
     if (!d_pixels)
     {
         CUDA_CHECK(cudaMalloc(&d_pixels, width * height * sizeof(uint32_t)));
     }
 
-    // Copy transformed triangles to device
-    CUDA_CHECK(cudaMemcpy(d_triangles, triangles.data(), triangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice));
-
     // Launch ray tracing kernel with optimal block size
-    dim3 blockSize(16, 16);
-    dim3 gridSize((width + blockSize.x - 1) / blockSize.x, (height + blockSize.y - 1) / blockSize.y);
+    dim3 rayBlockSize(16, 16);
+    dim3 rayGridSize((width + rayBlockSize.x - 1) / rayBlockSize.x,
+                     (height + rayBlockSize.y - 1) / rayBlockSize.y);
 
-    ray_trace_kernel<<<gridSize, blockSize>>>(d_pixels, width, height, d_triangles, triangles.size());
+    ray_trace_kernel<<<rayGridSize, rayBlockSize>>>(d_pixels, width, height, d_triangles, num_triangles);
     CUDA_CHECK(cudaDeviceSynchronize());
 
     // Check for kernel errors
@@ -716,6 +724,11 @@ void draw_wireframe(std::vector<uint32_t> &pixels, int width, int height)
 // Cleanup function
 void cleanup_gpu_memory()
 {
+    if (d_original_triangles)
+    {
+        CUDA_CHECK(cudaFree(d_original_triangles));
+        d_original_triangles = nullptr;
+    }
     if (d_triangles)
     {
         CUDA_CHECK(cudaFree(d_triangles));
@@ -725,16 +738,6 @@ void cleanup_gpu_memory()
     {
         CUDA_CHECK(cudaFree(d_pixels));
         d_pixels = nullptr;
-    }
-    if (d_in_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_in_vertices));
-        d_in_vertices = nullptr;
-    }
-    if (d_out_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_out_vertices));
-        d_out_vertices = nullptr;
     }
 }
 
@@ -755,12 +758,10 @@ int main(int argc, char *argv[])
         return -1;
     }
 
-    const int SCREEN_WIDTH = 800;
-    const int SCREEN_HEIGHT = 600;
     const float ROTATE_STEP = 0.05f;
 
     // Create window
-    SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer - Press R to toggle Ray Tracing",
+    SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer",
                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                           SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN);
     if (window == nullptr)
@@ -852,21 +853,27 @@ int main(int argc, char *argv[])
                 //     break;
                 case SDLK_LEFT:
                     rotation_y -= ROTATE_STEP;
+                    transformation_dirty = true;
                     break;
                 case SDLK_RIGHT:
                     rotation_y += ROTATE_STEP;
+                    transformation_dirty = true;
                     break;
                 case SDLK_UP:
                     rotation_x -= ROTATE_STEP;
+                    transformation_dirty = true;
                     break;
                 case SDLK_DOWN:
                     rotation_x += ROTATE_STEP;
+                    transformation_dirty = true;
                     break;
                 case SDLK_w:
                     zoom = std::min(3.0f, zoom + 0.1f);
+                    transformation_dirty = true;
                     break;
                 case SDLK_s:
                     zoom = std::max(0.1f, zoom - 0.1f);
+                    transformation_dirty = true;
                     break;
                 }
 
