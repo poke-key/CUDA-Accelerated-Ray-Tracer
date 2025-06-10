@@ -138,7 +138,7 @@ uint32_t *d_pixels = nullptr;
 size_t current_allocated = 0;
 
 // Rendering mode
-bool ray_tracing_mode = false;
+bool ray_tracing_mode = true;
 
 // Matrix operations
 __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
@@ -822,6 +822,7 @@ int main(int argc, char *argv[])
 
     std::cout << "Controls:\n";
     std::cout << "  Arrow keys: Rotate model\n";
+    std::cout << "  W/S: Zoom Out/In\n";
     std::cout << "  R: Toggle ray tracing mode\n";
     std::cout << "  ESC: Exit\n";
     std::cout << "Current mode: " << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << std::endl;
@@ -845,10 +846,10 @@ int main(int argc, char *argv[])
                 case SDLK_ESCAPE:
                     quit = true;
                     break;
-                case SDLK_r:
-                    ray_tracing_mode = !ray_tracing_mode;
-                    std::cout << "Switched to " << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << " mode" << std::endl;
-                    break;
+                // case SDLK_r:
+                //     ray_tracing_mode = !ray_tracing_mode;
+                //     std::cout << "Switched to " << (ray_tracing_mode ? "Ray Tracing" : "Wireframe") << " mode" << std::endl;
+                //     break;
                 case SDLK_LEFT:
                     rotation_y -= ROTATE_STEP;
                     break;
