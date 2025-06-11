@@ -1,6 +1,7 @@
 #pragma once
+
 #include <cmath>
-#include <float.h>
+#include <cfloat>
 
 struct vec3
 {

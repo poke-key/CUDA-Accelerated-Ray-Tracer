@@ -1,34 +1,14 @@
 #pragma once
+
 #include <iostream>
 #include <vector>
-#include <string>
 #include <algorithm>
 #include <cmath>
-#include <chrono>
-
-#include <cuda_runtime.h>
-#include <device_launch_parameters.h>
 
 #include "geometry.cu"
-#include "cudakernels.cu"
+#include "kernels.cu"
 #include "utils.cu"
 #include "camera.cu"
-
-// External declarations for OBJ data (defined in obj_loader.cu)
-extern std::vector<Triangle> triangles;
-extern std::vector<Triangle> original_triangles;
-extern vec3 model_center;
-extern float model_scale;
-
-// External declarations for camera and rotation data (defined in main.cu)
-// extern float rotation_x;
-// extern float rotation_y;
-// extern float zoom;
-
-// CUDA globals for GPU memory management
-// Triangle *d_triangles = nullptr;
-// uint32_t *d_pixels = nullptr;
-// size_t current_allocated = 0;
 
 void draw_line(std::vector<uint32_t> &pixels, int width, int height,
                int x0, int y0, int x1, int y1, uint32_t color)

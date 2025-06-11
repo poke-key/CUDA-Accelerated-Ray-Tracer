@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geometry.cu"
-#include "cudakernels.cu"
+#include "kernels.cu"
 #include "utils.cu"
 
 struct Camera
