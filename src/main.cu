@@ -24,7 +24,7 @@ int main(int argc, char *argv[])
         filename = argv[1];
     }
 
-    // initialize SDL
+    //start the SDL process 
     if (SDL_Init(SDL_INIT_VIDEO) < 0)
     {
         cerr << "SDL could not initialize! SDL_Error: " << SDL_GetError() << endl;
@@ -35,7 +35,7 @@ int main(int argc, char *argv[])
     const int SCREEN_HEIGHT = 600;
     const float ROTATE_STEP = 0.05f;
 
-    // create window
+    //create window variable as a instance to keep track of SDL process
     SDL_Window *window = SDL_CreateWindow("CUDA Ray Tracer - Press R to toggle Ray Tracing",
                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                           SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN);
@@ -46,7 +46,7 @@ int main(int argc, char *argv[])
         return -1;
     }
 
-    // create renderer
+    //create renderer
     SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     if (renderer == nullptr)
     {
@@ -56,7 +56,7 @@ int main(int argc, char *argv[])
         return -1;
     }
 
-    // create texture for pixel buffer
+    //create texture for pixel buffer
     SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888,
                                              SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH, SCREEN_HEIGHT);
     if (texture == nullptr)
@@ -68,12 +68,12 @@ int main(int argc, char *argv[])
         return -1;
     }
 
-    // initialize CUDA
+    //initialize CUDA kernel
     cudaDeviceProp prop;
     CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
     cout << "Using GPU: " << prop.name << endl;
 
-    // load obj file
+    //try to load the .obj file, let user know if it doesn't load by catching exception
     try
     {
         load_obj(filename);
@@ -106,12 +106,13 @@ int main(int argc, char *argv[])
     auto last_time = chrono::high_resolution_clock::now();
     int frame_count = 0;
 
+    
     while (!quit)
     {
-
+        //state Machine for the event of the sdl window.
         while (SDL_PollEvent(&e) != 0)
         {
-            if (e.type == SDL_QUIT)
+            if (e.type == SDL_QUIT) //different states
             {
                 quit = true;
             }
@@ -146,14 +147,14 @@ int main(int argc, char *argv[])
             }
         }
 
-        // render
+        //render
         auto render_start = chrono::high_resolution_clock::now();
 
         render_ray_traced(pixels, SCREEN_WIDTH, SCREEN_HEIGHT);
 
         auto render_end = chrono::high_resolution_clock::now();
 
-        // update texture
+        //update texture
         void *texture_pixels;
         int pitch;
         if (SDL_LockTexture(texture, nullptr, &texture_pixels, &pitch) == 0)
@@ -162,18 +163,18 @@ int main(int argc, char *argv[])
             SDL_UnlockTexture(texture);
         }
 
-        // clear and render
+        //clear and render
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, texture, nullptr, nullptr);
         SDL_RenderPresent(renderer);
 
-        // calculate and display FPS
+        //calculate and display FPS
         frame_count++;
         auto current_time = chrono::high_resolution_clock::now();
         auto duration = chrono::duration_cast<chrono::milliseconds>(current_time - last_time);
 
-        if (duration.count() >= 10000) // Every 10 seconds
+        if (duration.count() >= 10000) //Every 10 seconds
         {
             auto render_time = chrono::duration_cast<chrono::microseconds>(render_end - render_start);
             double fps = frame_count * 1000.0 / duration.count();
@@ -185,7 +186,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    // cleanup
+    //cleanup
     cleanup_gpu_memory();
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
