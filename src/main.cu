@@ -18,7 +18,7 @@ using namespace std;
 int main(int argc, char *argv[])
 {
 
-    string filename = "scene.obj";
+    string filename = "Tree.obj";
     if (argc > 1)
     {
         filename = argv[1];
@@ -99,7 +99,6 @@ int main(int argc, char *argv[])
     cout << "Controls:\n";
     cout << "  Arrow keys: Rotate model\n";
     cout << "  W/S: Zoom Out/In\n";
-    cout << "  R: Toggle ray tracing mode\n";
     cout << "  ESC: Exit\n";
     cout << "Current mode: " << "Ray-Tracing" << endl;
 
