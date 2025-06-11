@@ -8,21 +8,24 @@
 
 #include <SDL.h>
 
-#define TINYOBJLOADER_IMPLEMENTATION
-#include "tiny_obj_loader.h"
-
 #include <cuda_runtime.h>
 #include <device_launch_parameters.h>
 
 #include "geometry.cu"
 #include "cudakernels.cu"
 #include "utils.cu"
+#include "obj_loader.cu"
+
+// External declarations for OBJ data (defined in obj_loader.cu)
+extern std::vector<Triangle> triangles;
+extern std::vector<Triangle> original_triangles;
+extern vec3 model_center;
+extern float model_scale;
+
+// Function prototype from obj_loader.cu
+void load_obj(const std::string &filename);
 #include "camera.cu"
 
-std::vector<Triangle> triangles;
-std::vector<Triangle> original_triangles;
-vec3 model_center;
-float model_scale = 1.0f;
 
 // Persistent device memory pointers
 
@@ -30,89 +33,7 @@ float model_scale = 1.0f;
 bool ray_tracing_mode = true;
 
 // NOTE: ray_trace_kernel moved to cudakernels.cu
-
-void load_obj(const std::string &filename)
-{
-    tinyobj::attrib_t attrib;
-    std::vector<tinyobj::shape_t> shapes;
-    std::vector<tinyobj::material_t> materials;
-    std::string warn, err;
-
-    bool success = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, filename.c_str());
-    if (!warn.empty())
-        std::cout << "WARN: " << warn << std::endl;
-    if (!err.empty())
-        std::cerr << "ERR: " << err << std::endl;
-    if (!success)
-        throw std::runtime_error("Failed to load OBJ file.");
-
-    std::cout << "Loaded OBJ: " << filename << "\n";
-    std::cout << "Vertices: " << (attrib.vertices.size() / 3) << "\n";
-    std::cout << "Shapes:   " << shapes.size() << "\n";
-
-    // Calculate bounding box (same as main2.cu)
-    vec3 min_bounds(FLT_MAX, FLT_MAX, FLT_MAX);
-    vec3 max_bounds(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-
-    std::vector<vec3> all_vertices;
-    for (size_t i = 0; i < attrib.vertices.size(); i += 3)
-    {
-        vec3 v(attrib.vertices[i], attrib.vertices[i + 1], attrib.vertices[i + 2]);
-        all_vertices.push_back(v);
-
-        min_bounds.x = std::min(min_bounds.x, v.x);
-        min_bounds.y = std::min(min_bounds.y, v.y);
-        min_bounds.z = std::min(min_bounds.z, v.z);
-
-        max_bounds.x = std::max(max_bounds.x, v.x);
-        max_bounds.y = std::max(max_bounds.y, v.y);
-        max_bounds.z = std::max(max_bounds.z, v.z);
-    }
-
-    model_center = (min_bounds + max_bounds) * 0.5f;
-    vec3 size = max_bounds - min_bounds;
-    model_scale = 3.0f / std::max({size.x, size.y, size.z}); // Same scaling as main2.cu
-
-    std::cout << "Model bounds: (" << min_bounds.x << "," << min_bounds.y << "," << min_bounds.z << ") to ("
-              << max_bounds.x << "," << max_bounds.y << "," << max_bounds.z << ")\n";
-    std::cout << "Model center: (" << model_center.x << "," << model_center.y << "," << model_center.z << ")\n";
-    std::cout << "Model scale: " << model_scale << "\n";
-
-    // Extract triangles (same as main2.cu)
-    triangles.clear();
-    original_triangles.clear();
-    for (const auto &shape : shapes)
-    {
-        for (size_t f = 0; f < shape.mesh.indices.size(); f += 3)
-        {
-            vec3 vertices[3];
-            bool valid_triangle = true;
-
-            for (int i = 0; i < 3; i++)
-            {
-                int vi = shape.mesh.indices[f + i].vertex_index;
-                if (vi < 0 || vi >= (int)all_vertices.size())
-                {
-                    valid_triangle = false;
-                    break;
-                }
-
-                vertices[i] = all_vertices[vi];
-                // Normalize vertex (same as main2.cu)
-                vertices[i] = (vertices[i] - model_center) * model_scale;
-            }
-
-            if (valid_triangle)
-            {
-                Triangle tri(vertices[0], vertices[1], vertices[2]);
-                triangles.push_back(tri);
-                original_triangles.push_back(tri);
-            }
-        }
-    }
-
-    std::cout << "Extracted " << triangles.size() << " triangles.\n";
-}
+// NOTE: load_obj moved to obj_loader.cu
 
 void draw_line(std::vector<uint32_t> &pixels, int width, int height,
                int x0, int y0, int x1, int y1, uint32_t color)
