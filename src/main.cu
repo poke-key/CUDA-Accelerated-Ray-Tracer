@@ -13,10 +13,12 @@
 #include "camera.cu"
 #include "renderer.cu"
 
+using namespace std;
+
 int main(int argc, char *argv[])
 {
 
-    std::string filename = "scene.obj";
+    string filename = "scene.obj";
     if (argc > 1)
     {
         filename = argv[1];
@@ -25,7 +27,7 @@ int main(int argc, char *argv[])
     // initialize SDL
     if (SDL_Init(SDL_INIT_VIDEO) < 0)
     {
-        std::cerr << "SDL could not initialize! SDL_Error: " << SDL_GetError() << std::endl;
+        cerr << "SDL could not initialize! SDL_Error: " << SDL_GetError() << endl;
         return -1;
     }
 
@@ -39,7 +41,7 @@ int main(int argc, char *argv[])
                                           SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN);
     if (window == nullptr)
     {
-        std::cerr << "Window could not be created! SDL_Error: " << SDL_GetError() << std::endl;
+        cerr << "Window could not be created! SDL_Error: " << SDL_GetError() << endl;
         SDL_Quit();
         return -1;
     }
@@ -48,7 +50,7 @@ int main(int argc, char *argv[])
     SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     if (renderer == nullptr)
     {
-        std::cerr << "Renderer could not be created! SDL_Error: " << SDL_GetError() << std::endl;
+        cerr << "Renderer could not be created! SDL_Error: " << SDL_GetError() << endl;
         SDL_DestroyWindow(window);
         SDL_Quit();
         return -1;
@@ -59,7 +61,7 @@ int main(int argc, char *argv[])
                                              SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH, SCREEN_HEIGHT);
     if (texture == nullptr)
     {
-        std::cerr << "Texture could not be created! SDL_Error: " << SDL_GetError() << std::endl;
+        cerr << "Texture could not be created! SDL_Error: " << SDL_GetError() << endl;
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -69,16 +71,16 @@ int main(int argc, char *argv[])
     // initialize CUDA
     cudaDeviceProp prop;
     CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
-    std::cout << "Using GPU: " << prop.name << std::endl;
+    cout << "Using GPU: " << prop.name << endl;
 
     // load obj file
     try
     {
         load_obj(filename);
     }
-    catch (const std::exception &e)
+    catch (const exception &e)
     {
-        std::cerr << "Error loading OBJ file: " << e.what() << std::endl;
+        cerr << "Error loading OBJ file: " << e.what() << endl;
         cleanup_gpu_memory();
         SDL_DestroyTexture(texture);
         SDL_DestroyRenderer(renderer);
@@ -88,20 +90,20 @@ int main(int argc, char *argv[])
     }
 
     // pixel buffer
-    std::vector<uint32_t> pixels(SCREEN_WIDTH * SCREEN_HEIGHT);
+    vector<uint32_t> pixels(SCREEN_WIDTH * SCREEN_HEIGHT);
 
     // event loop
     bool quit = false;
     SDL_Event e;
 
-    std::cout << "Controls:\n";
-    std::cout << "  Arrow keys: Rotate model\n";
-    std::cout << "  W/S: Zoom Out/In\n";
-    std::cout << "  R: Toggle ray tracing mode\n";
-    std::cout << "  ESC: Exit\n";
-    std::cout << "Current mode: " << "Ray-Tracing" << std::endl;
+    cout << "Controls:\n";
+    cout << "  Arrow keys: Rotate model\n";
+    cout << "  W/S: Zoom Out/In\n";
+    cout << "  R: Toggle ray tracing mode\n";
+    cout << "  ESC: Exit\n";
+    cout << "Current mode: " << "Ray-Tracing" << endl;
 
-    auto last_time = std::chrono::high_resolution_clock::now();
+    auto last_time = chrono::high_resolution_clock::now();
     int frame_count = 0;
 
     while (!quit)
@@ -133,30 +135,30 @@ int main(int argc, char *argv[])
                     rotation_x += ROTATE_STEP;
                     break;
                 case SDLK_w:
-                    zoom = std::min(3.0f, zoom + 0.1f);
+                    zoom = min(3.0f, zoom + 0.1f);
                     break;
                 case SDLK_s:
-                    zoom = std::max(0.1f, zoom - 0.1f);
+                    zoom = max(0.1f, zoom - 0.1f);
                     break;
                 }
 
-                rotation_x = std::max(-1.5f, std::min(1.5f, rotation_x));
+                rotation_x = max(-1.5f, min(1.5f, rotation_x));
             }
         }
 
         // render
-        auto render_start = std::chrono::high_resolution_clock::now();
+        auto render_start = chrono::high_resolution_clock::now();
 
         render_ray_traced(pixels, SCREEN_WIDTH, SCREEN_HEIGHT);
 
-        auto render_end = std::chrono::high_resolution_clock::now();
+        auto render_end = chrono::high_resolution_clock::now();
 
         // update texture
         void *texture_pixels;
         int pitch;
         if (SDL_LockTexture(texture, nullptr, &texture_pixels, &pitch) == 0)
         {
-            std::memcpy(texture_pixels, pixels.data(), pixels.size() * sizeof(uint32_t));
+            memcpy(texture_pixels, pixels.data(), pixels.size() * sizeof(uint32_t));
             SDL_UnlockTexture(texture);
         }
 
@@ -168,15 +170,15 @@ int main(int argc, char *argv[])
 
         // calculate and display FPS
         frame_count++;
-        auto current_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(current_time - last_time);
+        auto current_time = chrono::high_resolution_clock::now();
+        auto duration = chrono::duration_cast<chrono::milliseconds>(current_time - last_time);
 
         if (duration.count() >= 10000) // Every 10 seconds
         {
-            auto render_time = std::chrono::duration_cast<std::chrono::microseconds>(render_end - render_start);
+            auto render_time = chrono::duration_cast<chrono::microseconds>(render_end - render_start);
             double fps = frame_count * 1000.0 / duration.count();
-            std::cout << "FPS: " << fps << " | Render time: " << render_time.count() / 1000.0 << "ms | Mode: "
-                      << "Ray-Tracing" << std::endl;
+            cout << "FPS: " << fps << " | Render time: " << render_time.count() / 1000.0 << "ms | Mode: "
+                      << "Ray-Tracing" << endl;
 
             frame_count = 0;
             last_time = current_time;
