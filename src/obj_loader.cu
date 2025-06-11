@@ -11,58 +11,60 @@
 
 #include "geometry.cu"
 
+using namespace std;
+
 // global definitions for OBJ data
-std::vector<Triangle> triangles;
-std::vector<Triangle> original_triangles;
+vector<Triangle> triangles;
+vector<Triangle> original_triangles;
 vec3 model_center;
 float model_scale = 1.0f;
 
-void load_obj(const std::string &filename)
+void load_obj(const string &filename)
 {
     tinyobj::attrib_t attrib;
-    std::vector<tinyobj::shape_t> shapes;
-    std::vector<tinyobj::material_t> materials;
-    std::string warn, err;
+    vector<tinyobj::shape_t> shapes;
+    vector<tinyobj::material_t> materials;
+    string warn, err;
 
     bool success = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, filename.c_str());
     if (!warn.empty())
-        std::cout << "WARN: " << warn << std::endl;
+        cout << "WARN: " << warn << endl;
     if (!err.empty())
-        std::cerr << "ERR: " << err << std::endl;
+        cerr << "ERR: " << err << endl;
     if (!success)
-        throw std::runtime_error("Failed to load OBJ file.");
+        throw runtime_error("Failed to load OBJ file.");
 
-    std::cout << "Loaded OBJ: " << filename << "\n";
-    std::cout << "Vertices: " << (attrib.vertices.size() / 3) << "\n";
-    std::cout << "Shapes:   " << shapes.size() << "\n";
+    cout << "Loaded OBJ: " << filename << "\n";
+    cout << "Vertices: " << (attrib.vertices.size() / 3) << "\n";
+    cout << "Shapes:   " << shapes.size() << "\n";
 
     // calculate bounding box
     vec3 min_bounds(FLT_MAX, FLT_MAX, FLT_MAX);
     vec3 max_bounds(-FLT_MAX, -FLT_MAX, -FLT_MAX);
 
-    std::vector<vec3> all_vertices;
+    vector<vec3> all_vertices;
     for (size_t i = 0; i < attrib.vertices.size(); i += 3)
     {
         vec3 v(attrib.vertices[i], attrib.vertices[i + 1], attrib.vertices[i + 2]);
         all_vertices.push_back(v);
 
-        min_bounds.x = std::min(min_bounds.x, v.x);
-        min_bounds.y = std::min(min_bounds.y, v.y);
-        min_bounds.z = std::min(min_bounds.z, v.z);
+        min_bounds.x = min(min_bounds.x, v.x);
+        min_bounds.y = min(min_bounds.y, v.y);
+        min_bounds.z = min(min_bounds.z, v.z);
 
-        max_bounds.x = std::max(max_bounds.x, v.x);
-        max_bounds.y = std::max(max_bounds.y, v.y);
-        max_bounds.z = std::max(max_bounds.z, v.z);
+        max_bounds.x = max(max_bounds.x, v.x);
+        max_bounds.y = max(max_bounds.y, v.y);
+        max_bounds.z = max(max_bounds.z, v.z);
     }
 
     model_center = (min_bounds + max_bounds) * 0.5f;
     vec3 size = max_bounds - min_bounds;
-    model_scale = 3.0f / std::max({size.x, size.y, size.z});
+    model_scale = 3.0f / max({size.x, size.y, size.z});
 
-    std::cout << "Model bounds: (" << min_bounds.x << "," << min_bounds.y << "," << min_bounds.z << ") to ("
+    cout << "Model bounds: (" << min_bounds.x << "," << min_bounds.y << "," << min_bounds.z << ") to ("
               << max_bounds.x << "," << max_bounds.y << "," << max_bounds.z << ")\n";
-    std::cout << "Model center: (" << model_center.x << "," << model_center.y << "," << model_center.z << ")\n";
-    std::cout << "Model scale: " << model_scale << "\n";
+    cout << "Model center: (" << model_center.x << "," << model_center.y << "," << model_center.z << ")\n";
+    cout << "Model scale: " << model_scale << "\n";
 
     // extract triangles from obj file
     triangles.clear();
@@ -97,5 +99,5 @@ void load_obj(const std::string &filename)
         }
     }
 
-    std::cout << "Extracted " << triangles.size() << " triangles.\n";
+    cout << "Extracted " << triangles.size() << " triangles.\n";
 }
