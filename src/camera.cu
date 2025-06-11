@@ -27,7 +27,7 @@ float rotation_y = 0.0f;
 
 void update_transformation_matrices()
 {
-    // Create rotation matrix (same as main2.cu)
+    // rotation matrix
     float cx = cosf(rotation_x), sx = sinf(rotation_x);
     float cy = cosf(rotation_y), sy = sinf(rotation_y);
 
@@ -39,7 +39,7 @@ void update_transformation_matrices()
 
     CUDA_CHECK(cudaMemcpyToSymbol(c_rotation_matrix, rotation_matrix, sizeof(rotation_matrix)));
 
-    // Create view matrix (same as main2.cu)
+    // view matrix
     vec3 zoom_position = camera.position * zoom;
 
     vec3 forward = (camera.target - zoom_position).normalize();
@@ -59,7 +59,7 @@ void update_transformation_matrices()
 
     CUDA_CHECK(cudaMemcpyToSymbol(c_view_matrix, view_matrix, sizeof(view_matrix)));
 
-    // Create projection matrix (same as main2.cu)
+    // projection matrix
     float f = 1.0f / tanf(camera.fov * 0.5f * (float)M_PI / 180.0f);
     float range = camera.far_plane - camera.near_plane;
 
@@ -71,7 +71,7 @@ void update_transformation_matrices()
 
     CUDA_CHECK(cudaMemcpyToSymbol(c_proj_matrix, proj_matrix, sizeof(proj_matrix)));
 
-    // Update camera constants for ray tracing
+    // update camera constants for ray tracing
     float cam_pos[3] = {zoom_position.x, zoom_position.y, zoom_position.z};
     float cam_forward[3] = {forward.x, forward.y, forward.z};
     float cam_right[3] = {right.x, right.y, right.z};

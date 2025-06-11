@@ -10,7 +10,7 @@
 
 #include "geometry.cu"
 
-// Global definitions for OBJ data
+// global definitions for OBJ data
 std::vector<Triangle> triangles;
 std::vector<Triangle> original_triangles;
 vec3 model_center;
@@ -35,7 +35,7 @@ void load_obj(const std::string &filename)
     std::cout << "Vertices: " << (attrib.vertices.size() / 3) << "\n";
     std::cout << "Shapes:   " << shapes.size() << "\n";
 
-    // Calculate bounding box
+    // calculate bounding box
     vec3 min_bounds(FLT_MAX, FLT_MAX, FLT_MAX);
     vec3 max_bounds(-FLT_MAX, -FLT_MAX, -FLT_MAX);
 
@@ -63,7 +63,7 @@ void load_obj(const std::string &filename)
     std::cout << "Model center: (" << model_center.x << "," << model_center.y << "," << model_center.z << ")\n";
     std::cout << "Model scale: " << model_scale << "\n";
 
-    // Extract triangles
+    // extract triangles from obj file
     triangles.clear();
     original_triangles.clear();
     for (const auto &shape : shapes)
@@ -83,7 +83,7 @@ void load_obj(const std::string &filename)
                 }
 
                 vertices[i] = all_vertices[vi];
-                // Normalize vertex
+                // normalize vertex
                 vertices[i] = (vertices[i] - model_center) * model_scale;
             }
 

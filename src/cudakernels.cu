@@ -7,12 +7,12 @@
 
 #include "geometry.cu"
 
-// Constant memory for matrices
+// constants for matrix transformation
 __constant__ float c_rotation_matrix[16];
 __constant__ float c_view_matrix[16];
 __constant__ float c_proj_matrix[16];
 
-// Ray tracing constants
+// constants for ray-tracing
 __constant__ float c_camera_pos[3];
 __constant__ float c_camera_forward[3];
 __constant__ float c_camera_right[3];
@@ -32,7 +32,7 @@ __global__ void ray_trace_kernel(uint32_t *pixels,
     if (x >= width || y >= height)
         return;
 
-    // 1) Generate primary ray
+    // generate primary ray
     float u = (2.0f * (x + 0.5f) / width - 1.0f) * c_camera_aspect;
     float v = 1.0f - 2.0f * (y + 0.5f) / height;
     float fov_scale = tanf(c_camera_fov * 0.5f * M_PI / 180.0f);
@@ -55,7 +55,7 @@ __global__ void ray_trace_kernel(uint32_t *pixels,
     vec3 dir = (cam_forward + cam_right * u + cam_up * v).normalize();
     Ray ray(cam_pos, dir);
 
-    // 2) Find closest triangle intersection
+    // find closest triangle intersection
     HitInfo closest_hit;
     for (int i = 0; i < num_triangles; i++)
     {
@@ -74,10 +74,10 @@ __global__ void ray_trace_kernel(uint32_t *pixels,
         }
     }
 
-    // 3) Base color: white background (R=255,G=255,B=255,A=255)
+    // bg color
     uint32_t color = 0xFFFFFFFF;
 
-    // 4) If we hit a triangle, compute grayscale shading
+    // shade if hit
     if (closest_hit.hit)
     {
         vec3 light_pos = vec3(2.0f, 3.0f, 2.0f);
@@ -106,14 +106,12 @@ __global__ void ray_trace_kernel(uint32_t *pixels,
         int gray = (int)((1.0f - intensity) * 255.0f);
         gray = max(0, min(255, gray));
 
-        // Pack as (gray<<24)|(gray<<16)|(gray<<8)|0xFF
         color = (gray << 24) | (gray << 16) | (gray << 8) | 0xFF;
     }
 
-    // 5) Overlay the visible light sphere (pure black disk)
-
+    // visible light sphere
     vec3 light_pos = vec3(2.0f, 3.0f, 2.0f);
-    float light_radius = 1.0f; // tweak for on-screen size
+    float light_radius = 1.0f;
 
     vec3 oc = ray.origin - light_pos;
     float A = ray.direction.dot(ray.direction);
@@ -128,11 +126,11 @@ __global__ void ray_trace_kernel(uint32_t *pixels,
 
         if (t_sphere > 0.001f && t_sphere < tri_t)
         {
-            // pure opaque black: R=0,G=0,B=0,A=255 ⇒ 0x000000FF
+
             color = 0xFF000000;
         }
     }
 
-    // 6) Write final pixel
+    // write to output
     pixels[y * width + x] = color;
 }
