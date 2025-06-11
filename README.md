@@ -80,6 +80,12 @@
     source run.sh
     ```
 
+### Controls
+
+- W/S to Zoom Out/In
+- Arrow keys to rotate object
+- ESC to quit. You can also click the red X in the top corner of the GUI to quit as well.
+
 ## Authors
 
 - Samyak Kakatur
