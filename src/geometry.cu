@@ -56,14 +56,12 @@ struct Triangle
         v[0] = a;
         v[1] = b;
         v[2] = c;
-        // Calculate normal
         vec3 edge1 = b - a;
         vec3 edge2 = c - a;
         normal = edge1.cross(edge2).normalize();
     }
 };
 
-// Matrix operations
 __host__ __device__ vec3 matrix_multiply(const float matrix[16], const vec3 &v)
 {
     float x = matrix[0] * v.x + matrix[4] * v.y + matrix[8] * v.z + matrix[12];
@@ -92,7 +90,7 @@ __device__ bool ray_triangle_intersect(const Ray &ray, const Triangle &tri, floa
     float a = edge1.dot(h);
 
     if (a > -EPSILON && a < EPSILON)
-        return false; // Ray is parallel to triangle
+        return false; // ray is parallel to triangle
 
     float f = 1.0f / a;
     vec3 s = ray.origin - tri.v[0];
@@ -109,17 +107,17 @@ __device__ bool ray_triangle_intersect(const Ray &ray, const Triangle &tri, floa
 
     t = f * edge2.dot(q);
 
-    if (t > EPSILON) // Ray intersection
+    if (t > EPSILON) // ray intersection
     {
         hit_point = ray.at(t);
         normal = tri.normal;
         return true;
     }
 
-    return false; // Line intersection but not ray intersection
+    return false; // line intersection but not ray intersection
 }
 
-// Shadow ray test - optimized version that only checks if hit occurs
+// Shadow ray test
 __device__ bool shadow_ray_test(const vec3 &point, const vec3 &light_dir, float light_distance,
                                 const vec3 &surface_normal, const Triangle *triangles, int num_triangles)
 {
@@ -133,11 +131,11 @@ __device__ bool shadow_ray_test(const vec3 &point, const vec3 &light_dir, float 
 
         if (ray_triangle_intersect(shadow_ray, triangles[i], t, hit_point, normal))
         {
-            if (t > 0.001f && t < light_distance - 0.001f) // Hit before light
+            if (t > 0.001f && t < light_distance - 0.001f) // hit before light
             {
-                return true; // In shadow
+                return true; // in shadow
             }
         }
     }
-    return false; // Not in shadow
+    return false; // not in shadow
 }
