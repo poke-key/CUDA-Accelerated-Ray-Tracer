@@ -2,11 +2,12 @@
 
 echo "Compiling code..."
 
-# nvc++ -mp=gpu -target=gpu     -I./include     $(./SDL/local/bin/sdl2-config --cflags)     src/ray_tracer.cu     -o ray_tracer     $(./SDL/local/bin/sdl2-config --libs)
+nvc++ -std=c++11 -mp=gpu -target=gpu     -I./include     $(./SDL/local/bin/sdl2-config --cflags)     src/main4.cu     -o ray_tracer     $(./SDL/local/bin/sdl2-config --libs)
 
-nvc++ -mp=gpu -target=gpu     -I./include     $(./SDL/local/bin/sdl2-config --cflags)     src/main4.cu     -o ray_tracer     $(./SDL/local/bin/sdl2-config --libs)
-
-echo "Compilation successful! Executing code..."
-./ray_tracer scene.obj
-
-rm -f ray_tracer
+if [ -f ./ray_tracer ]; then
+    echo "Compilation successful! Executing code..."
+    ./ray_tracer
+    rm -f ray_tracer
+else
+    echo "Compilation Error! Try again later..."
+fi
