@@ -1,5 +1,3 @@
-// OPTIMIZED CUDA RAY TRACER - WITH MAIN2 CAMERA CONTROLS
-
 #include <iostream>
 #include <vector>
 #include <string>
@@ -513,25 +511,6 @@ void draw_line(std::vector<uint32_t> &pixels, int width, int height,
     }
 }
 
-__global__ void transform_vertices_kernel(
-    const vec3 *in_vertices,
-    vec3 *out_vertices,
-    int num_vertices)
-{
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= num_vertices)
-        return;
-
-    vec3 v = in_vertices[idx];
-
-    // Apply transformations using constant memory matrices
-    vec3 rotated = matrix_multiply(c_rotation_matrix, v);
-    vec3 view_pos = matrix_multiply(c_view_matrix, rotated);
-    vec3 clip_pos = matrix_multiply(c_proj_matrix, view_pos);
-
-    out_vertices[idx] = clip_pos;
-}
-
 void apply_rotation_to_triangles()
 {
     // Apply rotation to triangles for ray tracing
@@ -706,40 +685,6 @@ bool project_point(const vec3 &world_pos, int width, int height, int &x, int &y)
     return (x >= -100 && x < width + 100 && y >= -100 && y < height + 100);
 }
 
-// Complete the draw_wireframe function
-void draw_wireframe(std::vector<uint32_t> &pixels, int width, int height)
-{
-    // Black background
-    std::fill(pixels.begin(), pixels.end(), 0xFF000000);
-
-    if (triangles.empty())
-        return;
-
-    uint32_t line_color = 0xFFFFFFFF; // White lines
-
-    for (const auto &tri : triangles)
-    {
-        // Project each vertex to screen space
-        int x[3], y[3];
-        bool visible[3];
-
-        for (int i = 0; i < 3; i++)
-        {
-            visible[i] = project_point(tri.v[i], width, height, x[i], y[i]);
-        }
-
-        // Draw triangle edges if vertices are visible
-        for (int i = 0; i < 3; i++)
-        {
-            int next = (i + 1) % 3;
-            if (visible[i] && visible[next])
-            {
-                draw_line(pixels, width, height, x[i], y[i], x[next], y[next], line_color);
-            }
-        }
-    }
-}
-
 // Cleanup function
 void cleanup_gpu_memory()
 {
@@ -905,14 +850,7 @@ int main(int argc, char *argv[])
         // Render
         auto render_start = std::chrono::high_resolution_clock::now();
 
-        if (ray_tracing_mode)
-        {
-            render_ray_traced(pixels, SCREEN_WIDTH, SCREEN_HEIGHT);
-        }
-        else
-        {
-            draw_wireframe(pixels, SCREEN_WIDTH, SCREEN_HEIGHT);
-        }
+        render_ray_traced(pixels, SCREEN_WIDTH, SCREEN_HEIGHT);
 
         auto render_end = std::chrono::high_resolution_clock::now();
 
