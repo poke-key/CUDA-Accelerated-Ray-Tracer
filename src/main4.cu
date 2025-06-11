@@ -303,7 +303,7 @@ __global__ void ray_trace_kernel(uint32_t *pixels, int width, int height,
         int gray_value = (int)((1.0f - intensity) * 255); // Invert so 0 = white, 1 = black
         gray_value = fmaxf(0, fminf(255, gray_value));
 
-        color = 0xFF000000 | (gray_value << 16) | (gray_value << 8) | gray_value;
+        color = (gray_value << 24) | (gray_value << 16) | (gray_value << 8) | 0xFF;
     }
 
     pixels[y * width + x] = color;
