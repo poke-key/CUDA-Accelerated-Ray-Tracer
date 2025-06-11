@@ -10,7 +10,9 @@
 #include "utils.cu"
 #include "camera.cu"
 
-void draw_line(std::vector<uint32_t> &pixels, int width, int height,
+using namespace std;
+
+void draw_line(vector<uint32_t> &pixels, int width, int height,
                int x0, int y0, int x1, int y1, uint32_t color)
 {
     // Same line drawing as main2.cu
@@ -72,11 +74,11 @@ void apply_rotation_to_triangles()
     }
 }
 
-void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
+void render_ray_traced(vector<uint32_t> &pixels, int width, int height)
 {
     if (triangles.empty())
     {
-        std::fill(pixels.begin(), pixels.end(), 0xFFFFFFFF); // White background
+        fill(pixels.begin(), pixels.end(), 0xFFFFFFFF); // White background
         return;
     }
 
@@ -94,7 +96,7 @@ void render_ray_traced(std::vector<uint32_t> &pixels, int width, int height)
 
         CUDA_CHECK(cudaMalloc(&d_triangles, triangles.size() * sizeof(Triangle)));
         current_allocated = triangles.size();
-        std::cout << "Allocated GPU memory for " << triangles.size() << " triangles\n";
+        cout << "Allocated GPU memory for " << triangles.size() << " triangles\n";
     }
 
     // Allocate device memory for pixels
