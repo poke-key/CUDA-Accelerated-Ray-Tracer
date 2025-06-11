@@ -17,8 +17,6 @@
         }                                                                     \
     } while (0)
 
-vec3 *d_in_vertices = nullptr;
-vec3 *d_out_vertices = nullptr;
 Triangle *d_triangles = nullptr;
 uint32_t *d_pixels = nullptr;
 size_t current_allocated = 0;
@@ -34,15 +32,5 @@ void cleanup_gpu_memory()
     {
         CUDA_CHECK(cudaFree(d_pixels));
         d_pixels = nullptr;
-    }
-    if (d_in_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_in_vertices));
-        d_in_vertices = nullptr;
-    }
-    if (d_out_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_out_vertices));
-        d_out_vertices = nullptr;
     }
 }
