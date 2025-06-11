@@ -15,18 +15,7 @@
 #include <device_launch_parameters.h>
 
 #include "geometry.cu"
-
-#define CUDA_CHECK(call)                                                      \
-    do                                                                        \
-    {                                                                         \
-        cudaError_t err = call;                                               \
-        if (err != cudaSuccess)                                               \
-        {                                                                     \
-            fprintf(stderr, "CUDA error at %s:%d code=%d(%s) \"%s\"\n",       \
-                    __FILE__, __LINE__, err, cudaGetErrorString(err), #call); \
-            exit(EXIT_FAILURE);                                               \
-        }                                                                     \
-    } while (0)
+#include "utils.cu"
 
 // Constant memory for matrices
 __constant__ float c_rotation_matrix[16];
@@ -70,11 +59,6 @@ float rotation_y = 0.0f;
 float zoom = 1.0f;
 
 // Persistent device memory pointers
-vec3 *d_in_vertices = nullptr;
-vec3 *d_out_vertices = nullptr;
-Triangle *d_triangles = nullptr;
-uint32_t *d_pixels = nullptr;
-size_t current_allocated = 0;
 
 // Rendering mode
 bool ray_tracing_mode = true;
@@ -545,31 +529,6 @@ bool project_point(const vec3 &world_pos, int width, int height, int &x, int &y)
     y = static_cast<int>((1.0f - clip_pos.y) * 0.5f * height);
 
     return (x >= -100 && x < width + 100 && y >= -100 && y < height + 100);
-}
-
-// Cleanup function
-void cleanup_gpu_memory()
-{
-    if (d_triangles)
-    {
-        CUDA_CHECK(cudaFree(d_triangles));
-        d_triangles = nullptr;
-    }
-    if (d_pixels)
-    {
-        CUDA_CHECK(cudaFree(d_pixels));
-        d_pixels = nullptr;
-    }
-    if (d_in_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_in_vertices));
-        d_in_vertices = nullptr;
-    }
-    if (d_out_vertices)
-    {
-        CUDA_CHECK(cudaFree(d_out_vertices));
-        d_out_vertices = nullptr;
-    }
 }
 
 // Main function
